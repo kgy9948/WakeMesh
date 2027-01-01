@@ -13,6 +13,10 @@
 - 워치: 폰과 이어진 Wear OS · Galaxy Watch 로 알람 알림이 넘어가 진동하고, 워치에서 끌 수 있음
 - 폰 알람도 함께: 폰 시계 앱의 알람이 울리면 PC 와 다른 폰도 같이 울림 (폰 앱의 '이 폰 알람을 다른 기기에도 알리기' + 알림 접근 허용). PC · 다른 기기에서 끄면 폰 시계 앱의 끄기(다시 알림) 버튼을 대신 누름
 - 울리지 않을 기기: 기기마다(이 PC 포함) '울리지 않음', 폰에서는 '다른 기기 알람을 이 폰에서도 울리기'를 끌 수 있음
+- **함께 지킴** (기기마다 켬): PC 가 꺼져 있거나 자거나 인터넷이 끊겨도 폰이 대신 울림. 앞으로 7일 동안의 알람을 폰이 맡아 둠. 거꾸로 폰이 못 울리면 PC 가 대신
+- **놓친 알람 알림 · 울림 기록**: 꺼져 있던 동안 지나간 알람을 꼭 알려 주고, 얼마 만에 어디서 껐는지 남김 (그 기기에만)
+- **늦잠 사슬**: 정한 시간 동안 안 끄면 연결된 모든 기기에서 가장 크게
+- 날짜를 정한 알람 · 쉬는 날(기간 동안 반복 알람 쉼) · 알람마다 다른 소리
 - 폰에서도 알람 추가: 폰 앱의 '이 폰 알람' (시각 · 요일 · 이름 · 소리 · 진동). 울리면 PC 와 다른 기기도 같이 울림
 - 빠른 알람(N분 뒤 한 번) · 다음 한 번 건너뛰기 · 내 소리 파일(MP3 등) · 음량 · 점점 커지는 소리
 - 🧪 실험실 (기본 꺼짐): 절전에서 깨워 울리기 · 계산 문제로 끄기 · 알람 이름 읽어 주기 · 10분 전 미리 알림 · 알람 5분 전부터 절전 막기 / 폰: 흔들어서 다시 알림 · 손전등 깜빡이기 · 화면 밝기 최대 · 일어났는지 확인
@@ -26,6 +30,9 @@
 ## CLI
 ```
 wakemesh add 07:00 출근 준비 --days 12345   # 1=월 … 7=일, 없으면 한 번
+wakemesh add 09:30 치과 --date 1/15 --chain 5   # 정한 날짜에, 5분 동안 안 끄면 모두
+wakemesh off 1/15 1/17                      # 쉬는 날 (off remove 로 뺌)
+wakemesh log                                # 울림 기록 · 놓친 알람
 wakemesh in 10 라면                         # 10분 뒤 한 번 (빠른 알람)
 wakemesh skip [id]                          # 다음 한 번 건너뛰기 (unskip 으로 되돌림)
 wakemesh list
@@ -45,7 +52,7 @@ wakemesh devices
 | CLI | O |
 
 ## 알아 둘 것
-- PC 가 꺼져 있거나 절전 중이면 PC 알람은 울리지 않습니다 (절전에서 깨어나면 10분 안에 지난 알람은 늦게라도 울림).
+- PC 가 꺼져 있거나 절전 중이면 PC 에서는 울리지 못합니다. 10분 안에 켜지면 늦게라도 울리고, 더 늦으면 놓친 알람으로 알려 줍니다. '함께 지킴' 을 켜면 폰이 대신 울립니다.
 - 폰 앱은 중계 서버와 연결 하나를 유지합니다 (배터리 최적화에서 빼 두면 안정적).
 
 ## 빌드
@@ -53,4 +60,4 @@ wakemesh devices
 - Android: `cd android && gradlew assembleRelease` (배포 키는 `android/signing/` — 저장소에 넣지 않음)
 
 ## English
-WakeMesh rings alarms set on your PC on your phone, its paired watch and other devices at the same moment — and when your phone's clock app rings, the PC and other devices ring too. Pick one device, a few, or all; any device can stay quiet. Dismiss or snooze anywhere and everything stops. Each device pairs by QR code with its own key; messages are encrypted (AES-256 + HMAC-SHA256) so the relay (ntfy) only sees ciphertext. A first-run setup guide (PC and phone; on the phone it explains and asks for the permissions alarms need) can be reopened any time from Settings › 'Run setup again'. MIT License.
+WakeMesh rings alarms set on your PC on your phone, its paired watch and other devices at the same moment — and when your phone's clock app rings, the PC and other devices ring too. Pick one device, a few, or all; any device can stay quiet. Dismiss or snooze anywhere and everything stops. With Stand-in (per device, off by default) the phone rings even if the PC is off, asleep or offline, and the PC can stand in for the phone. Missed alarms are always reported, a ring history shows when and where alarms were turned off, and the oversleep chain rings every device if nobody reacts. Alarms on a date, days off and a sound per alarm. Each device pairs by QR code with its own key; messages are encrypted (AES-256 + HMAC-SHA256) so the relay (ntfy) only sees ciphertext. A first-run setup guide (PC and phone; on the phone it explains and asks for the permissions alarms need) can be reopened any time from Settings › 'Run setup again'. MIT License.

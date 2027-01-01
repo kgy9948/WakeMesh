@@ -54,7 +54,9 @@ namespace AlarmNow
         }
 
         // ── 지금 울리는 것 ──
-        sealed class Session { public string Id; public Alarm Alarm; public List<Device> Devices; public Device Origin; public RingForm Form; public Timer Stop; }
+        /// <summary>울리는 것 하나. 겹치면 Session 하나에 여러 개 (나중 것이 먼저 것을 말없이 지우지 않게)</summary>
+        sealed class Item { public string Id, Time; public Alarm Alarm; public Device Origin; public HashSet<Device> Devices = new HashSet<Device>(); public string G = ""; }
+        sealed class Session { public List<Item> Items = new List<Item>(); public RingForm Form; public Timer Stop, Chain; public DateTime Start; public bool OnPc; public volatile bool Over; }
         static Session _cur;
         static Control _ui;   // UI 스레드로 넘기기
         public static bool Ringing => _cur != null;
@@ -64,20 +66,22 @@ namespace AlarmNow
             _ui = ui;
             Link.Reply += (d, id, what) => _ui.BeginInvoke(new Action(() =>
             {
-                if (_cur == null || id != _cur.Id) return;
+                if (_cur == null || !_cur.Items.Any(x => x.Id == id)) return;
                 if (what == "dismiss") End(false, d.Name);
                 else if (what == "snooze") End(true, d.Name);
             }));
             Link.RemoteRing += (d, id, label, time) => _ui.BeginInvoke(new Action(() => RingFrom(d, id, label, time)));
+            Link.GuardSeen += (d, g) => _ui.BeginInvoke(new Action(() => BackOver(d, g)));
         }
 
         /// <summary>폰(시계 앱)에서 알람이 울림 → 이 PC 와 다른 기기도 같이 (그 폰은 이미 울리는 중)</summary>
         public static void RingFrom(Device origin, string id, string label, string time)
         {
             if (origin == null || string.IsNullOrEmpty(id)) return;
-            if (!origin.Share) { Kit.Log($"{origin.Name} 의 알람은 함께 울리지 않도록 설정됨"); return; }
-            if (_cur != null && _cur.Id == id) return;
-            var a = new Alarm { Hour = DateTime.Now.Hour, Minute = DateTime.Now.Minute, Label = string.IsNullOrWhiteSpace(label) ? I18n.T("알람") : label, Days = 0 };
+            if (!origin.Share) { Kit.Log("함께 울리지 않도록 설정된 기기의 알람"); return; }
+            if (_cur != null && _cur.Items.Any(x => x.Id == id)) return;
+            var now = Clock.Now;
+            var a = new Alarm { Hour = now.Hour, Minute = now.Minute, Label = string.IsNullOrWhiteSpace(label) ? I18n.T("알람") : label, Days = 0 };
             var devs = Link.Devices.Where(d => d != origin && !d.Mute && !string.IsNullOrEmpty(d.Name)).ToList();
             Start(a, id, devs, !PcMute, origin, time);
         }
@@ -85,42 +89,116 @@ namespace AlarmNow
         public static void Ring(Alarm a)
         {
             var targets = TargetsOf(a);
-            if (targets.Count == 0) { Kit.Log($"울릴 곳이 없음 (모두 '울리지 않음'): {a.TimeText} {a.Label}"); return; }
-            Start(a, a.Id + "-" + DateTime.Now.ToString("HHmmss"), Link.Devices.Where(d => targets.Contains(d.Id)).ToList(), targets.Contains("pc"), null, a.TimeText);
+            if (targets.Count == 0 && a.Chain == 0) { Kit.Log("울릴 곳이 없음 (모두 '울리지 않음')"); History.Add("missed", a.TimeText, a.Label, I18n.T("울릴 곳이 모두 꺼져 있음")); return; }
+            Start(a, a.Id + "-" + Clock.Now.ToString("HHmmss"), Link.Devices.Where(d => targets.Contains(d.Id)).ToList(), targets.Contains("pc"), null, a.TimeText);
+        }
+
+        static void SendRing(Session s, Item it, IEnumerable<Device> to)
+        {
+            string from = it.Origin?.Name ?? Environment.MachineName;
+            var msg = new Dictionary<string, object> { ["t"] = "ring", ["id"] = it.Id, ["label"] = it.Alarm.Label ?? "", ["time"] = it.Time, ["from"] = from, ["max"] = (double)(MaxMinutes * 60 + it.Alarm.Chain * 60), ["snooze"] = (double)SnoozeMinutes };
+            if (it.G.Length > 0) msg["g"] = it.G;
+            foreach (var d in to.ToList())
+                if (it.Devices.Add(d))
+                    Link.SendSure(d, new Dictionary<string, object>(msg), () => !s.Over).ContinueWith(x =>
+                    {
+                        if (s.Over || x.IsFaulted || x.Result) return;
+                        Kit.Log("기기에 알리지 못함"); _ui.BeginInvoke(new Action(() => { if (!s.Over) s.Form?.Note(I18n.F("{0} 에는 알리지 못했습니다 (인터넷 연결을 확인하세요)", d.Name)); }));
+                    });
         }
 
         static void Start(Alarm a, string id, List<Device> devices, bool onPc, Device origin, string time)
         {
-            if (_cur != null) End(false, null, silent: true);
-            var s = new Session { Id = id, Alarm = a, Devices = devices, Origin = origin };
-            _cur = s;
-            string from = origin?.Name ?? Environment.MachineName;
-            var msg = new Dictionary<string, object> { ["t"] = "ring", ["id"] = s.Id, ["label"] = a.Label ?? "", ["time"] = time, ["from"] = from, ["max"] = (double)(MaxMinutes * 60), ["snooze"] = (double)SnoozeMinutes };
-            foreach (var d in s.Devices) _ = Link.Send(d, new Dictionary<string, object>(msg));
-            if (onPc) { s.Form = new RingForm(a, () => End(false, null), () => End(true, null), origin?.Name); s.Form.Show(); }
-            Labs.RingStarted(onPc);
-            s.Stop = new Timer { Interval = Math.Max(1, MaxMinutes) * 60000 };
-            s.Stop.Tick += (o, e) => { Kit.Log("알람이 " + MaxMinutes + "분 동안 꺼지지 않아 멈춤"); End(false, null); };
+            var s = _cur; bool fresh = s == null; if (fresh) _cur = s = new Session { Start = Clock.UtcNow };
+            var it = new Item { Id = id, Alarm = a, Origin = origin, Time = time }; s.Items.Add(it);
+            if (origin == null && a.HitUtc != default) { it.G = Link.PlanKey(a, a.HitUtc); Kit.Set("ring.now", a.HitUtc.ToString("o") + "|" + a.Label); a.HitUtc = default; }
+            SendRing(s, it, devices);
+            if (onPc) ShowHere(s, it);
+            Labs.RingStarted(s.OnPc);
+            s.Stop?.Dispose(); s.Stop = new Timer { Interval = (Math.Max(1, MaxMinutes) + s.Items.Max(x => x.Alarm.Chain)) * 60000 };
+            s.Stop.Tick += (o, e) => { Kit.Log("알람이 오래 꺼지지 않아 멈춤"); End(false, null, silent: true); };
             s.Stop.Start();
-            var where = new List<string>(); if (onPc) where.Add("PC"); where.AddRange(devices.Select(d => d.Name));
-            Kit.Log($"울림: {time} {a.Label}" + (origin != null ? $" ({origin.Name} 에서 울림)" : "") + $" → {(where.Count == 0 ? "-" : string.Join(", ", where))}");
+            int chain = s.Items.Where(x => x.Alarm.Chain > 0).Select(x => x.Alarm.Chain).DefaultIfEmpty(0).Min();
+            if (chain > 0 && s.Chain == null) { s.Chain = new Timer { Interval = chain * 60000 }; s.Chain.Tick += (o, e) => { s.Chain.Stop(); Louder(s); }; s.Chain.Start(); }
+            Kit.Log("울림" + (origin != null ? " (다른 기기에서 시작)" : "") + " → " + (s.OnPc ? "PC + " : "") + "기기 " + devices.Count);
+        }
+
+        /// <summary>이 PC 의 알람 창과 소리. 창을 못 띄우면 소리라도</summary>
+        static void ShowHere(Session s, Item it)
+        {
+            s.OnPc = true;
+            try
+            {
+                if (s.Form != null && !s.Form.IsDisposed) { s.Form.Also(it.Alarm, it.Time, it.Origin?.Name); return; }
+                s.Form = new RingForm(it.Alarm, () => End(false, null), () => End(true, null), it.Origin?.Name, it.Time); s.Form.Show();
+            }
+            catch (Exception ex) { Kit.Log("알람 창을 띄우지 못함: " + ex.Message); if (s.Form == null || s.Form.IsDisposed) { s.Form = null; _bare?.Dispose(); _bare = new Sound(SoundFile(it.Alarm), true, Volume, 0); } }
+        }
+        static Sound _bare;
+
+        /// <summary>늦잠 사슬: 아무도 끄지 않았으므로 연결된 모든 기기와 이 PC 에서, 가장 크게</summary>
+        static void Louder(Session s)
+        {
+            if (s != _cur || s.Over) return; Kit.Log("아무도 끄지 않아 모두 울림");
+            var all = Link.Devices.Where(d => !string.IsNullOrEmpty(d.Name)).ToList();
+            foreach (var it in s.Items.Where(x => x.Alarm.Chain > 0).ToList()) { SendRing(s, it, all.Where(d => d != it.Origin)); if (!s.OnPc) ShowHere(s, it); }
+            s.Form?.Louder(); Labs.RingStarted(true);
+        }
+
+        /// <summary>울리던 중에 앱이나 PC 가 꺼졌으면 (10분 안) 다시 울림</summary>
+        public static void Again()
+        {
+            var p = Kit.Get("ring.now").Split(new[] { '|' }, 2); if (p.Length != 2) return; Kit.Set("ring.now", null);
+            if (!DateTime.TryParse(p[0], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var at)) return; var late = Clock.UtcNow - at; if (late.TotalMinutes < 0 || late.TotalMinutes > Alarms.LateMinutes) return;
+            var l = Clock.Local(at); Kit.Log("울리던 중에 꺼져 다시 울림"); Ring(new Alarm { Hour = l.Hour, Minute = l.Minute, Label = p[1], HitUtc = at });
         }
 
         /// <summary>울리는 알람을 끔 (명령줄 stop)</summary>
         public static void Stop() => End(false, null);
 
-        /// <summary>끝내기 (어디서 눌렀든 전부). snooze = 다시 알림</summary>
+        /// <summary>끝내기 (어디서 눌렀든 전부). snooze = 다시 알림, silent = 아무도 끄지 않아 저절로 멈춤</summary>
         static void End(bool snooze, string by, bool silent = false)
         {
             var s = _cur; if (s == null) return;
-            _cur = null;
-            s.Stop?.Dispose();
-            Labs.RingEnded();
+            _cur = null; s.Over = true; if (Kit.Get("ring.now").Length > 0) Kit.Set("ring.now", null);
+            s.Stop?.Dispose(); s.Chain?.Dispose();
+            try { Labs.RingEnded(); } catch (Exception ex) { Kit.Log("울림 끝내기: " + ex.Message); }
             try { s.Form?.CloseQuiet(); } catch { }
-            var stopTo = s.Devices.ToList(); if (s.Origin != null && by != s.Origin.Name) stopTo.Add(s.Origin);   // 폰 시계 앱 알람도 끄기 (또는 다시 알림)
-            foreach (var d in stopTo) _ = Link.Send(d, new Dictionary<string, object> { ["t"] = "stop", ["id"] = s.Id, ["by"] = by ?? Environment.MachineName, ["snooze"] = snooze });
-            if (snooze && !silent && s.Origin == null) Alarms.Snooze(s.Alarm, SnoozeMinutes);   // 폰 알람의 다시 알림은 폰 시계 앱이 맡음
-            if (!silent) Kit.Log((snooze ? "다시 알림" : "끔") + (by != null ? " (" + by + " 에서)" : " (PC 에서)"));
+            _bare?.Dispose(); _bare = null;
+            int sec = (int)Math.Max(0, (Clock.UtcNow - s.Start).TotalSeconds); var until = Clock.UtcNow.AddMinutes(1);
+            foreach (var it in s.Items)
+            {
+                var stopTo = it.Devices.ToList(); if (it.Origin != null && by != it.Origin.Name) stopTo.Add(it.Origin);   // 폰 시계 앱 알람도 끄기 (또는 다시 알림)
+                foreach (var d in stopTo) _ = Link.SendSure(d, new Dictionary<string, object> { ["t"] = "stop", ["id"] = it.Id, ["by"] = by ?? Environment.MachineName, ["snooze"] = snooze, ["g"] = it.G }, () => Clock.UtcNow < until);
+                if (snooze && it.Origin == null) Alarms.Snooze(it.Alarm, SnoozeMinutes);   // 폰 알람의 다시 알림은 폰 시계 앱이 맡음
+                History.Add(silent ? "silent" : snooze ? "snooze" : "off", it.Time, it.Alarm.Label, silent ? "" : by ?? I18n.T("이 PC"), sec);
+            }
+            Kit.Log(silent ? "저절로 멈춤" : (snooze ? "다시 알림" : "끔") + (by != null ? " (다른 기기에서)" : " (PC 에서)"));
+        }
+
+        // ── 함께 지킴 (거꾸로): 폰이 맡긴 알람이 제때 울리지 않으면 이 PC 가 대신 ──
+        static readonly HashSet<string> BackDone = new HashSet<string>();
+        /// <summary>그 회차는 끝남 (폰이 울렸거나 여기서 대신 울렸음): 맡은 목록에서도 지움 → 앱을 다시 켜도 또 울리지 않음. 처음이면 true</summary>
+        static bool BackOver(Device d, string g)
+        {
+            lock (BackDone) { if (BackDone.Count > 500) BackDone.Clear(); if (!BackDone.Add(d.Id + g)) return false; }
+            if (d.Plan.Any(x => x.G == g)) { d.Plan = d.Plan.Where(x => x.G != g).ToList(); Link.Save(); } return true;
+        }
+        /// <summary>폰에서 온 울림을 기다려 주는 시간 (초)</summary>
+        public const int BackGrace = 75;
+        public static void GuardTick()
+        {
+            long now = new DateTimeOffset(Clock.UtcNow).ToUnixTimeSeconds();
+            foreach (var d in Link.Devices)
+                if (d.GuardBack)
+                    foreach (var x in d.Plan.ToList())
+                    {
+                        if (now < x.At + BackGrace || now > x.At + 600) continue;
+                        if (!BackOver(d, x.G)) continue;
+                        var at = Clock.Local(DateTimeOffset.FromUnixTimeSeconds(x.At).UtcDateTime); string time = at.ToString("HH:mm");
+                        Kit.Log("기기가 제때 울리지 않아 대신 울림");
+                        Start(new Alarm { Hour = at.Hour, Minute = at.Minute, Label = (x.Label.Length > 0 ? x.Label : I18n.T("알람")) + " · " + I18n.F("{0} 에서 울린 소식이 없어 대신 울립니다", d.Name) }, "gb-" + Guid.NewGuid().ToString("N").Substring(0, 8), new List<Device>(), true, null, time);
+                    }
         }
 
         // ── 소리 ──
@@ -130,8 +208,9 @@ namespace AlarmNow
             try { return Directory.GetFiles(dir, "Alarm*.wav").Concat(Directory.GetFiles(dir, "Ring*.wav")).OrderBy(x => x).ToList(); }
             catch { return new List<string>(); }
         }
-        public static string SoundFile()
+        public static string SoundFile(Alarm a = null)
         {
+            if (!string.IsNullOrEmpty(a?.SoundPath) && File.Exists(a.SoundPath)) return a.SoundPath;
             var s = Sound;
             if (!string.IsNullOrEmpty(s) && File.Exists(s)) return s;
             return Sounds().FirstOrDefault();
@@ -144,8 +223,17 @@ namespace AlarmNow
     {
         readonly Sound _sound;
         readonly Timer _talk;
-        bool _quiet;
-        public RingForm(Alarm a, Action dismiss, Action snooze, string from = null)
+        readonly RawLabel _label; readonly Label _note;
+        bool _quiet; int _shownAt;
+        /// <summary>뜬 지 1초 안에 눌린 것은 무시: 글을 쓰던 중의 스페이스 · 엔터가 알람을 말없이 꺼 버리지 않게</summary>
+        bool TooSoon => !DevShot.On && Environment.TickCount - _shownAt < 1000;
+        static string LabelOf(Alarm a, string from) => (string.IsNullOrEmpty(a.Label) ? I18n.T("알람") : a.Label) + (from != null ? "\n" + I18n.F("{0} 에서 울리는 알람", from) : "");
+        /// <summary>울리는 중에 다른 알람도 시각이 됨 → 같은 창에 함께 적음</summary>
+        public void Also(Alarm a, string time, string from) { _label.Raw += "\n+ " + time + "  " + LabelOf(a, from).Replace("\n", " · "); Fit(); Activate(); }
+        public void Note(string s) { _note.Text = s; _note.Visible = true; Fit(); }
+        public void Louder() { _sound?.Full(); Note(I18n.T("아무도 끄지 않아 연결된 모든 곳에서 울리는 중입니다.")); }
+        void Fit() { var root = Controls.OfType<FlowLayoutPanel>().First(); int h = root.GetPreferredSize(new Size(ClientSize.Width, 0)).Height + T.Dpi(T.Cur.TitleHeight) + T.Dpi(10); var wa = Screen.FromControl(this).WorkingArea; if (h > ClientSize.Height) ClientSize = new Size(ClientSize.Width, Math.Min(h, wa.Height - 60)); }
+        public RingForm(Alarm a, Action dismiss, Action snooze, string from = null, string when = null)
         {
             T.DpiScale = T.FormScale(this);
             var t = T.Cur;
@@ -154,8 +242,8 @@ namespace AlarmNow
             try { Icon = Icon.ExtractAssociatedIcon(Kit.ExePath); } catch { }
             ClientSize = new Size(T.Dpi(440), T.Dpi(300));
             var root = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = t.Window, Padding = new Padding(T.Dpi(28), T.Dpi(20), T.Dpi(28), T.Dpi(16)) };
-            var time = new Label { Text = DateTime.Now.ToString("HH:mm"), AutoSize = true, Font = new Font(t.Font.FontFamily, 44f, FontStyle.Bold), ForeColor = t.Accent, BackColor = Color.Transparent };
-            var label = new Label { Text = (string.IsNullOrEmpty(a.Label) ? I18n.T("알람") : a.Label) + (from != null ? "\n" + I18n.F("{0} 에서 울리는 알람", from) : ""), AutoSize = true, MaximumSize = new Size(T.Dpi(380), 0), Font = new Font(t.Font.FontFamily, 16f), ForeColor = t.Text, BackColor = Color.Transparent, Margin = new Padding(0, T.Dpi(2), 0, T.Dpi(18)) };
+            var time = new Label { Text = when ?? DateTime.Now.ToString("HH:mm"), AutoSize = true, Font = new Font(t.Font.FontFamily, 44f, FontStyle.Bold), ForeColor = t.Accent, BackColor = Color.Transparent };
+            var label = _label = new RawLabel { Raw = LabelOf(a, from), MaximumSize = new Size(T.Dpi(380), 0), Font = new Font(t.Font.FontFamily, 16f), ForeColor = t.Text, BackColor = Color.Transparent, Margin = new Padding(0, T.Dpi(2), 0, T.Dpi(18)) };
             var off = new TButton("끄기", BtnKind.Primary, "") { Width = T.Dpi(180), Height = T.Dpi(44) };
             var sn = new TButton(I18n.F("{0}분 뒤 다시", Ringer.SnoozeMinutes), BtnKind.Normal, "") { Width = T.Dpi(180), Height = T.Dpi(44) };
             // 🧪 실험실: 끄려면 계산 문제
@@ -163,11 +251,12 @@ namespace AlarmNow
             TInput answer = null; Label qLabel = null;
             void TryDismiss()
             {
+                if (TooSoon) return;
                 if (quiz != null && !quiz.Check(answer.Text)) { qLabel.Text = I18n.F("틀렸습니다. 다시: {0} = ?", quiz.Question); answer.Text = ""; answer.Box.Focus(); return; }
                 dismiss();
             }
             off.Click += (s, e) => TryDismiss();
-            sn.Click += (s, e) => snooze();
+            sn.Click += (s, e) => { if (!TooSoon) snooze(); };
             root.Controls.Add(time); root.Controls.Add(label);
             if (quiz != null)
             {
@@ -178,9 +267,10 @@ namespace AlarmNow
                 ClientSize = new Size(ClientSize.Width, ClientSize.Height + T.Dpi(80));
             }
             root.Controls.Add(L.Row(off, sn));
+            _note = new Label { AutoSize = true, MaximumSize = new Size(T.Dpi(380), 0), ForeColor = t.Warn, BackColor = Color.Transparent, Visible = false, Margin = new Padding(0, T.Dpi(8), 0, 0) }; root.Controls.Add(_note);
             Controls.Add(root);
-            FormClosing += (s, e) => { if (!_quiet) { if (quiz != null && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; return; } _quiet = true; dismiss(); } };
-            if (!DevShot.On) _sound = new Sound(Ringer.SoundFile(), true, Ringer.Volume, Ringer.FadeSeconds);
+            FormClosing += (s, e) => { if (!_quiet) { if (e.CloseReason == CloseReason.UserClosing && (quiz != null || TooSoon)) { e.Cancel = true; return; } _quiet = true; dismiss(); } };
+            if (!DevShot.On) _sound = new Sound(Ringer.SoundFile(a), true, Ringer.Volume, Ringer.FadeSeconds);
             // 🧪 실험실: 알람 이름 읽어 주기 (처음 한 번 + 30초마다)
             if (Labs.Speak && !DevShot.On)
             {
@@ -188,7 +278,7 @@ namespace AlarmNow
                 Shown += (s, e) => Labs.Say(say, _sound);
                 _talk = new Timer { Interval = 30000 }; _talk.Tick += (s, e) => Labs.Say(say, _sound); _talk.Start();
             }
-            Shown += (s, e) => { Activate(); FlashWindow(); answer?.Box.Focus(); };
+            _shownAt = Environment.TickCount; Shown += (s, e) => { _shownAt = Environment.TickCount; Activate(); FlashWindow(); answer?.Box.Focus(); };
         }
         void FlashWindow() { try { FlashWindowEx(Handle); } catch { } }
         static void FlashWindowEx(IntPtr h) { var fi = new FLASHWINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(FLASHWINFO)), hwnd = h, dwFlags = 3 | 12, uCount = uint.MaxValue }; FlashWindowEx(ref fi); }

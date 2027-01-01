@@ -30,6 +30,7 @@ namespace AlarmNow
         /// <param name="maxSec">미리 듣기: 이 초 뒤 저절로 멈춤 (0 = 계속)</param>
         public Sound(string file, bool loop, int volume = 100, int fadeSec = 0, int maxSec = 0)
         {
+            if (Test != null) { _loop = loop; File.AppendAllText(Test, "on " + Path.GetFileName(file ?? "-") + " loop=" + loop + "\r\n"); return; }
             _alias = "alarmnow" + (++_n);
             _loop = loop;
             _volume = Math.Max(0, Math.Min(100, volume)) * 10;
@@ -45,14 +46,25 @@ namespace AlarmNow
                 _timer.Start();
                 return;
             }
-            if (!string.IsNullOrEmpty(file)) Kit.Log("MCI 로 열지 못해 기본 방식으로 재생: " + Path.GetFileName(file));
+            if (!string.IsNullOrEmpty(file)) Kit.Log("MCI 로 열지 못해 기본 방식으로 재생");
             try
             {
                 if (file != null && File.Exists(file) && file.EndsWith(".wav", StringComparison.OrdinalIgnoreCase)) { _wav = new SoundPlayer(file); if (loop) _wav.PlayLooping(); else _wav.Play(); }
-                else SystemSounds.Exclamation.Play();
+                else Beep();
             }
-            catch (Exception ex) { Kit.Log("소리 재생 실패: " + ex.Message); try { SystemSounds.Exclamation.Play(); } catch { } }
+            catch (Exception ex) { Kit.Log("소리 재생 실패: " + ex.Message); Beep(); }
         }
+        /// <summary>(시험용) 소리 대신 이 파일에 적음: 환경 변수 WAKEMESH_TEST_SOUND</summary>
+        static readonly string Test = Environment.GetEnvironmentVariable("WAKEMESH_TEST_SOUND") is string s && s.Length > 0 ? s : null;
+        /// <summary>마지막 수단: Windows 기본 소리를 되풀이 (한 번만 울리고 조용해지지 않게)</summary>
+        void Beep()
+        {
+            try { SystemSounds.Exclamation.Play(); } catch { }
+            if (!_loop || _beep != null || _disposed) return; _beep = new Timer { Interval = 1800 }; _beep.Tick += (s, e) => { try { SystemSounds.Exclamation.Play(); } catch { } }; _beep.Start();
+        }
+        Timer _beep; int _dead;
+        /// <summary>점점 크게 · 이 앱의 음량을 무시하고 가장 크게</summary>
+        public void Full() { _volume = 1000; _fadeSec = 0; ApplyVolume(); if (Test != null) File.AppendAllText(Test, "full\r\n"); }
 
         /// <summary>MCI 로 실제로 재생 중인지 (시험용)</summary>
         public bool UsesMci => _mci;
@@ -79,13 +91,17 @@ namespace AlarmNow
             if (maxSec > 0 && (DateTime.Now - _start).TotalSeconds >= maxSec) { Dispose(); return; }
             ApplyVolume();
             var mode = Mci("status " + _alias + " mode");
+            // 재생 장치가 사라졌거나 (헤드폰을 뽑음 · 블루투스 끊김) 파일을 더 읽지 못하면 기본 소리로라도 계속
+            if (mode == null || mode == "not ready") { if (_loop && ++_dead == 8) { Kit.Log("소리가 끊겨 기본 소리로 바꿈"); Beep(); } return; }
+            _dead = 0; if (mode == "playing" && _beep != null) { _beep.Dispose(); _beep = null; }
             if (mode == "stopped") { if (_loop) Mci("play " + _alias + " from 0"); else Dispose(); }
         }
 
         public void Dispose()
         {
             if (_disposed) return;
-            _disposed = true;
+            _disposed = true; if (Test != null) File.AppendAllText(Test, "off\r\n");
+            try { _beep?.Stop(); _beep?.Dispose(); } catch { }
             try { _timer?.Stop(); _timer?.Dispose(); } catch { }
             if (_mci) { Mci("stop " + _alias); Mci("close " + _alias); }
             try { _wav?.Stop(); _wav?.Dispose(); } catch { }

@@ -13,8 +13,12 @@ android {
         applicationId = "com.namulabs.alarmnow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.7.1"
+        versionCode = 10
+        versionName = "1.8.0"
+        // 시험할 때만: 업데이트를 물어볼 가짜 사이트 (gradlew … -PtestBase=http://127.0.0.1:8123)
+        val test = (findProperty("testBase") as String?) ?: ""
+        buildConfigField("String", "TEST_BASE", "\"$test\"")
+        manifestPlaceholders["cleartext"] = test.isNotEmpty().toString()
     }
     // 배포 키: android/signing/keystore.properties + release.jks (저장소에 넣지 말 것 · 잃어버리면 업데이트 불가). 없으면 debug 키
     val ksFile = rootProject.file("signing/keystore.properties")
@@ -29,6 +33,7 @@ android {
     }
     buildTypes {
         release {
+            isDebuggable = ((findProperty("testBase") as String?) ?: "").isNotEmpty()
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -40,7 +45,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 }
 
 dependencies {
@@ -56,5 +61,7 @@ dependencies {
     implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }

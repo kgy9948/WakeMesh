@@ -231,3 +231,74 @@ Windows 기본 알람 소리	Windows default alarm sound
 울리는 알람 끄기	stop the ringing alarm
 새 버전 확인 · 설치	check for and install a new version
 (명령마다 --json 을 붙이면 JSON 한 줄)	(add --json to any command for one line of JSON)
+껐음	Turned off
+울리지 못함	Did not ring
+아무도 끄지 않음	Nobody turned it off
+대신 울림	Rang instead
+기록	History
+알람이 울리는 중입니다	An alarm is ringing
+{0} 에 울릴 알람이 있습니다	An alarm is due at {0}
+알람을 저장하지 못했습니다. 디스크 공간을 확인하세요. 지금 켜 둔 동안은 그대로 울립니다.	The alarms could not be saved. Check the disk space. They still ring as long as the app stays open.
+다시 저장	Save again
+기록 보기	Show history
+날짜	Date
+예: 1/15 (비우면 다음에 그 시각이 될 때 한 번)	e.g. 1/15 (empty: once, the next time it is this time)
+쓰지 않음	Off
+{0}분 동안 안 끄면	If not turned off for {0} min
+늦잠 사슬	Oversleep chain
+아무도 끄지 않으면 이 PC 와 연결된 모든 기기에서 가장 크게 울립니다 ('울리지 않음' 으로 둔 기기도).	If nobody turns it off, it rings at full volume on this PC and every linked device, also on muted ones.
+고르기…	Choose…
+설정의 소리로	Use the default
+이 알람의 소리	Sound of this alarm
+날짜를 읽지 못했습니다. 예: 1/15 또는 2027-01-15	Could not read the date. Example: 1/15 or 2027-01-15
+날짜와 요일은 함께 쓸 수 없습니다. 한쪽을 비워 주세요.	A date and weekdays can't be used together. Clear one of them.
+이미 지난 시각입니다.	That time has already passed.
+쉬는 날	Days off
+정한 기간에는 반복 알람이 울리지 않습니다 (한 번 알람과 빠른 알람은 울림). 기간이 지나면 저절로 다시 울립니다	Repeating alarms stay silent in these days (one-time and quick alarms still ring). Afterwards they ring again by themselves
+더하기	Add
+기간	Period
+부터	to
+까지 (하루면 비움)	(empty = one day)
+빼기	Remove
+쉬는 날이 끝나고 {0} 부터	after the days off, from {0}
+{0}분 동안 안 끄면 모두	all devices after {0} min
+함께 지킴: PC 가 울리지 못하면 이 기기가 대신 울리기	Stand-in: if the PC can't ring, this device rings instead
+기기의 WakeMesh 앱을 1.8.0 이상으로 업데이트하면 쓸 수 있습니다.	Available once the WakeMesh app on the device is updated to 1.8.0 or later.
+PC 가 꺼져 있거나 자거나 인터넷이 끊겨도 앞으로 7일 동안의 알람을 기기가 지킵니다. PC 를 일부러 꺼 둔 날에도 울립니다.	The device keeps the alarms of the next 7 days, even if the PC is off, asleep or offline. It also rings on days you left the PC off on purpose.
+기기에 맡기는 중입니다. 기기가 받으면 여기에 나옵니다.	Handing the alarms over. This changes once the device has them.
+기기가 알람 {0}개를 지키는 중 · {1} 확인	The device keeps {0} alarms · confirmed {1}
+거꾸로: 이 폰에서 만든 알람이 안 울리면 이 PC 가 대신 울리기	Reverse: if this phone's own alarm doesn't ring, this PC does
+폰의 배터리가 다 됐을 때를 위한 것입니다. 폰이 비행기 모드면 폰에서 이미 껐어도 1분쯤 뒤 PC 가 울립니다.	For when the phone's battery runs out. If the phone is in flight mode, the PC rings about a minute later even if you already turned it off on the phone.
+설정의 소리	Default sound
+(파일이 없어 설정의 소리로 울림)	(file missing, the default sound is used)
+언제 울렸고 얼마 만에 어디서 껐는지, 놓친 것은 없는지 봅니다. 이 PC 에만 남고 밖으로 보내지 않습니다.	When alarms rang, how long it took and where they were turned off, and whether any were missed. Stays on this PC only.
+최근 7일	Last 7 days
+울림 {0}번 · 끄기까지 보통 {1} · 다시 알림 {2}번 · 놓침 {3}번	Rang {0} · usually off after {1} · snoozed {2} · missed {3}
+놓친 알람이 있습니다. '기기' 에서 함께 지킴을 켜면 PC 가 꺼져 있어도 폰이 대신 울립니다.	An alarm was missed. Turn on Stand-in under Devices and your phone rings even if the PC is off.
+울림 기록	Ring history
+아직 기록이 없습니다	No history yet
+{0} 만에	after {0}
+기록 남기기	Keep history
+울림 기록 남기기 (놓친 알람은 꺼 두어도 확인할 때까지 알려 줍니다)	Keep a ring history (missed alarms are shown until you confirm them, even if this is off)
+기록 지우기	Clear history
+울림 기록을 모두 지울까요? 알람은 그대로 있습니다.	Clear the whole ring history? Your alarms are kept.
+{0}초	{0} s
+{0}분 {1}초	{0} min {1} s
+PC 가 꺼져 있거나 절전 중이면 PC 에서는 울리지 못합니다. 10분 안에 켜지면 늦게라도 울리고, 더 늦으면 놓친 알람으로 알려 줍니다. '기기' 에서 함께 지킴을 켜면 폰이 대신 울립니다.	The PC can't ring while it is off or asleep. If it is back within 10 minutes, it rings late; after that it tells you about the missed alarm. Turn on Stand-in under Devices and your phone rings instead.
+놓친 알람 {0}개	Missed alarms: {0}
+울렸지만 아무도 끄지 않음	It rang, but nobody turned it off
+PC 가 꺼져 있거나 자고 있어 울리지 못함	The PC was off or asleep
+'기기' 에서 함께 지킴을 켜면 다음부터는 폰이 대신 울립니다.	Turn on Stand-in under Devices and your phone rings instead next time.
+날짜와 요일은 함께 쓸 수 없습니다	A date and weekdays can't be used together
+--chain 은 0 부터 60 까지의 분입니다	--chain takes 0 to 60 minutes
+이미 지난 시각입니다	That time has already passed
+알람을 저장하지 못했습니다. 디스크 공간을 확인하세요.	The alarm could not be saved. Check the disk space.
+정해 둔 쉬는 날이 없습니다	No days off set
+정한 날짜에 한 번 · 5분 동안 안 끄면 모든 기기에서 크게	once on that date · loud on every device if not turned off for 5 minutes
+쉬는 날: 그동안 반복 알람을 울리지 않음	days off: repeating alarms stay silent
+울림 기록 · 놓친 알람	ring history and missed alarms
+울릴 곳이 모두 꺼져 있음	every place to ring was switched off
+{0} 에는 알리지 못했습니다 (인터넷 연결을 확인하세요)	Could not reach {0} (check the internet connection)
+{0} 에서 울린 소식이 없어 대신 울립니다	{0} did not report ringing, so this PC rings instead
+아무도 끄지 않아 연결된 모든 곳에서 울리는 중입니다.	Nobody turned it off, so every linked device is ringing.
+날짜 · 늦잠 사슬 · 소리…	Date, chain, sound…

@@ -36,7 +36,15 @@ object Ringer {
 
     /** 지금 울리는 알람 (없으면 null) — 알람 화면이 따라온다 */
     var active by mutableStateOf<Ring?>(null); private set
-    data class Ring(val id: String, val label: String, val time: String, val snooze: Int, val from: String)
+    /** more = 울리는 중에 함께 울리게 된 다른 알람 (나중 것이 먼저 것을 말없이 지우지 않게) */
+    data class Ring(val id: String, val label: String, val time: String, val snooze: Int, val from: String, val note: String = "", val at: Long = System.currentTimeMillis(), val more: List<Ring> = emptyList()) {
+        val all get() = listOf(this) + more
+        /** 화면 · 알림에 보일 이름 */
+        val text get() = label + more.joinToString("") { "\n+ ${it.time} ${it.label}" }
+    }
+    fun find(id: String) = active?.all?.firstOrNull { it.id == id }
+    private val over = LinkedHashSet<String>()      // 이미 끝낸 것 (늦게 온 같은 울림에 다시 울리지 않게)
+    private var beeper: Beeper? = null
 
     private var player: MediaPlayer? = null
     private var wake: PowerManager.WakeLock? = null
@@ -48,8 +56,8 @@ object Ringer {
 
     fun channels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH_SERVICE, "연결 유지", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
-        nm.createNotificationChannel(NotificationChannel(CH_ALARM, "알람", NotificationManager.IMPORTANCE_HIGH).apply {
+        nm.createNotificationChannel(NotificationChannel(CH_SERVICE, tr("연결 유지", "Keeping the link"), NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        nm.createNotificationChannel(NotificationChannel(CH_ALARM, tr("알람", "Alarm"), NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(null, null)   // 소리는 앱이 알람 음량으로 직접 (무음 모드에서도 울리게)
             enableVibration(true); vibrationPattern = longArrayOf(0, 600, 400, 600)   // 워치로 넘어갈 때의 진동
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -63,14 +71,20 @@ object Ringer {
     private fun action(ctx: Context, what: String, req: Int): PendingIntent = PendingIntent.getBroadcast(ctx, req,
         Intent(ctx, ActionReceiver::class.java).setAction(what), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-    fun start(ctx: Context, id: String, label: String, time: String, maxSeconds: Int, snooze: Int, from: String = Store.pcName, sound: String = "", vibrate: Boolean = Store.vibrate) {
+    fun start(ctx: Context, id: String, label: String, time: String, maxSeconds: Int, snooze: Int, from: String = Store.pcName, sound: String = "", vibrate: Boolean = Store.vibrate, note: String = "", chain: Int = 0) {
         main.post {
+            if (find(id) != null || id in over) return@post
+            active?.let { was ->
+                // 이미 울리는 중: 소리는 그대로 두고 이름만 더함. 시간은 처음부터 다시
+                active = was.copy(more = was.more + Ring(id, label.ifBlank { ctx.getString(R.string.alarm) }, time, snooze.coerceIn(1, 60), from, note))
+                show(ctx, active!!); armTimeout(ctx, maxSeconds); return@post
+            }
             stopSound(ctx)
             runCatching { Labs.ringStarted(ctx) }   // 🧪 알람 음량 보장 · 방해 금지 잠깐 풀기 (켜 둔 것만)
-            val r = Ring(id, label.ifBlank { ctx.getString(R.string.alarm) }, time, snooze.coerceIn(1, 60), from)
+            val r = Ring(id, label.ifBlank { ctx.getString(R.string.alarm) }, time, snooze.coerceIn(1, 60), from, note)
             active = r
             Store.saveLast("${r.time} ${r.label}")
-            wake = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WakeMesh:ring").apply { acquire(maxSeconds.coerceIn(30, 3600) * 1000L) }
+            wake = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WakeMesh:ring").apply { setReferenceCounted(false); acquire(maxSeconds.coerceIn(30, 7200) * 1000L) }
             // 소리
             runCatching {
                 val def = RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -95,27 +109,47 @@ object Ringer {
                 }
                 player?.start()
             }
+            if (player?.isPlaying != true) { runCatching { player?.release() }; player = null; beeper = Beeper().start() }      // 아무 소리도 못 열었으면 삑삑이라도
             // 진동
             if (vibrate) runCatching { vibrator(ctx).vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0)) }
-            // 알림 (잠금 화면 위 전체 화면 + 버튼)
+            show(ctx, r); armTimeout(ctx, maxSeconds)
+            if (chain > 0) { louder = Runnable { louder(ctx) }.also { main.postDelayed(it, chain * 60_000L) } }
+            if (Store.labFlash) startFlash(ctx)
+            if (Store.labShake) startShake(ctx)
+        }
+    }
+    private var louder: Runnable? = null
+    /** 늦잠 사슬: 아무도 끄지 않음 → 점점 크게를 건너뛰고 가장 크게, PC 와 다른 기기도 */
+    private fun louder(ctx: Context) {
+        val r = active ?: return; fader?.let { main.removeCallbacks(it) }; fader = null; runCatching { player?.setVolume(1f, 1f) }
+        r.all.filter { it.id.startsWith("pa-") }.forEach { PhoneAlarms.share(it) }
+        active = r.copy(note = tr("아무도 끄지 않아 연결된 모든 곳에서 울리는 중입니다", "Nobody turned it off, so every linked device is ringing"))
+    }
+    private fun armTimeout(ctx: Context, maxSeconds: Int) {
+        val ms = maxSeconds.coerceIn(30, 7200) * 1000L
+        runCatching { wake?.acquire(ms) }
+        timeout?.let { main.removeCallbacks(it) }
+        timeout = Runnable {
+            active?.all?.filterNot { it.id.startsWith("local") }?.forEach { History.missed(ctx, "silent", it.time, it.label, tr("울렸지만 아무도 끄지 않았습니다", "It rang, but nobody turned it off")) }
+            stop(ctx, active?.id, reply = false, what = "")
+        }.also { main.postDelayed(it, ms) }
+    }
+
+    /** 알림 (잠금 화면 위 전체 화면 + 버튼) 과 알람 화면 */
+    private fun show(ctx: Context, r: Ring) {
             val full = PendingIntent.getActivity(ctx, 1, Intent(ctx, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val n = NotificationCompat.Builder(ctx, CH_ALARM)
-                .setSmallIcon(R.drawable.ic_stat).setContentTitle("${r.time}  ${r.label}").setContentText(ctx.getString(R.string.alarm_of, from))
+                .setSmallIcon(R.drawable.ic_stat).setContentTitle("${r.time}  ${r.label}").setContentText((if (r.more.isEmpty()) "" else r.more.joinToString(" · ") { "+ ${it.time} ${it.label}" } + " · ") + r.note.ifBlank { ctx.getString(R.string.alarm_of, r.from) })
                 .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
                 .setOngoing(true).setAutoCancel(false).setFullScreenIntent(full, true).setContentIntent(full)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .addAction(0, "끄기", action(ctx, "dismiss", 2))
-                .addAction(0, "${r.snooze}분 뒤 다시", action(ctx, "snooze", 3))
+                .apply { if (!Store.labLight) addAction(0, tr("끄기", "Turn off"), action(ctx, "dismiss", 2)) }      // 🧪 불을 켜야 꺼지게 했으면 알람 화면에서만
+                .addAction(0, tr("${r.snooze}분 뒤 다시", "Again in ${r.snooze} min"), action(ctx, "snooze", 3))
                 .build()
             runCatching { NotificationManagerCompat.from(ctx).notify(NOTE_ID, n) }
             // 잠금이 풀려 있으면 바로 알람 화면 (전체 화면 알림은 잠금 화면 · 화면 꺼짐에서만 뜨는 기기가 있음)
             runCatching { ctx.startActivity(Intent(ctx, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            timeout?.let { main.removeCallbacks(it) }
-            timeout = Runnable { stop(ctx, r.id, reply = false) }.also { main.postDelayed(it, maxSeconds.coerceIn(30, 3600) * 1000L) }
-            if (Store.labFlash) startFlash(ctx)
-            if (Store.labShake) startShake(ctx)
-        }
     }
 
     // 🧪 손전등 깜빡이기 (카메라 권한 없이 setTorchMode)
@@ -154,16 +188,22 @@ object Ringer {
     /** 끄기 · 다시 알림 (폰 · 워치에서 누름) → PC 로 알리고 멈춤 */
     fun reply(ctx: Context, what: String) {
         val r = active ?: return
-        if (!r.id.startsWith("local")) Relay.send(JSONObject().put("t", what).put("id", r.id).put("dev", Relay.deviceName))
-        if (what == "snooze" && r.id.startsWith("pa-")) PhoneAlarms.snooze(ctx, r.id, r.snooze)   // 이 폰 알람의 다시 알림은 이 폰이 맡음
+        r.all.forEach {
+            if (!it.id.startsWith("local")) Relay.send(JSONObject().put("t", what).put("id", it.id).put("dev", Relay.deviceName))
+            if (what == "snooze" && it.id.startsWith("pa-")) PhoneAlarms.snooze(ctx, it.id, it.snooze)   // 이 폰 알람의 다시 알림은 이 폰이 맡음
+            if (what == "snooze" && it.id.startsWith("gd-")) Guardian.snoozed(ctx, it)
+        }
         if (what == "dismiss") Labs.afterDismiss(ctx, r.id)
-        stop(ctx, r.id, reply = false)
+        stop(ctx, r.id, reply = false, what = if (what == "snooze") "snooze" else "off")
     }
 
-    fun stop(ctx: Context, id: String?, reply: Boolean) {
+    /** what = 기록에 남길 것 ("" = 남기지 않음) */
+    fun stop(ctx: Context, id: String?, reply: Boolean, what: String = "off") {
         main.post {
             val r = active ?: return@post
-            if (id != null && id != r.id) return@post
+            if (id != null && find(id) == null) return@post
+            r.all.forEach { if (!it.id.startsWith("local")) over.add(it.id); if (what.isNotEmpty() && !it.id.startsWith("local")) History.add(what, it.time, it.label, ((System.currentTimeMillis() - it.at) / 1000).coerceIn(0, 100_000).toInt()) }; while (over.size > 200) over.remove(over.first())
+            louder?.let { main.removeCallbacks(it) }; louder = null
             if (reply && !r.id.startsWith("local")) Relay.send(JSONObject().put("t", "dismiss").put("id", r.id).put("dev", Relay.deviceName))
             active = null
             stopSound(ctx)
@@ -179,6 +219,7 @@ object Ringer {
         flasher?.let { main.removeCallbacks(it) }; flasher = null
         flashCam?.let { c -> runCatching { ctx.getSystemService(android.hardware.camera2.CameraManager::class.java).setTorchMode(c, false) } }; flashCam = null
         shake?.let { l -> runCatching { ctx.getSystemService(android.hardware.SensorManager::class.java).unregisterListener(l) } }; shake = null
+        beeper?.stop(); beeper = null
         runCatching { player?.stop() }; runCatching { player?.release() }; player = null
         runCatching { vibrator(ctx).cancel() }
         runCatching { if (wake?.isHeld == true) wake?.release() }; wake = null

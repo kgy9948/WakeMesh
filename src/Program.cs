@@ -13,7 +13,6 @@ namespace AlarmNow
         public static bool StartHidden;
         static Control _ui;
         static Timer _clock;
-        static DateTime _alarmsStamp;
 
         [STAThread]
         static int Main(string[] args)
@@ -38,8 +37,7 @@ namespace AlarmNow
             try { Setup.Detect(); } catch (Exception ex) { Kit.Log("처음 설정 확인 실패: " + ex.Message); }
             Alarms.Load(); Link.Load();
             try { LabsSys.Recover(); } catch (Exception ex) { Kit.Log("실험실 되돌리기 실패: " + ex.Message); }
-            _alarmsStamp = Stamp();
-            Alarms.Changed += () => { _alarmsStamp = Stamp(); Link.MarkNextDirty(); };   // 창에서 바꾼 것은 다시 읽지 않음
+            Alarms.Changed += Link.MarkNextDirty;
             Link.Changed += Link.MarkNextDirty;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -48,20 +46,22 @@ namespace AlarmNow
             _ui = new Control(); _ui.CreateControl(); var _ = _ui.Handle;
             Ringer.Init(_ui);
             Alarms.Due += a => _ui.BeginInvoke(new Action(() => Ringer.Ring(a)));
+            Alarms.Missed += l => { foreach (var (x, at) in l) History.Add("missed", at.ToString("HH:mm"), x.Label, at.ToString("M/d HH:mm"), 0, Clock.Utc(at)); _ui.BeginInvoke(new Action(MissedForm.Tell)); };
+            Alarms.Start();
             _clock = new Timer { Interval = 1000 };
             _clock.Tick += (s, e) =>
             {
                 // CLI(alarmnow add · remove)가 목록을 바꿨으면 다시 읽음
-                var st = Stamp(); if (st != _alarmsStamp) { _alarmsStamp = st; Alarms.Load(); MainForm.Current?.RefreshIf("alarms"); }
-                Alarms.Tick();
-                _alarmsStamp = Stamp();
-                try { Link.SyncNext(); Labs.Tick(); } catch (Exception ex) { Kit.Log("배경 작업 실패: " + ex.Message); }
+                try { if (Alarms.ChangedOutside) { Alarms.Load(); Link.MarkNextDirty(); MainForm.Current?.RefreshIf("alarms"); } } catch (Exception ex) { Kit.Log("알람 목록 다시 읽기 실패: " + ex.Message); }
+                try { Alarms.Tick(); } catch (Exception ex) { Kit.Log("시계 오류: " + ex); }
+                try { Ringer.GuardTick(); Link.SyncNext(); Labs.Tick(); } catch (Exception ex) { Kit.Log("배경 작업 실패: " + ex.Message); }
             };
             _clock.Start();
-            Link.ListenAll();
+            Link.ListenAll(); _ui.BeginInvoke(new Action(() => { Ringer.Again(); if (History.Unseen.Count > 0) MissedForm.Tell(); }));
             NamuLabs.CmdPipe.Serve("WakeMesh", q => q.Length != 1 ? null : q[0] == "status" ? NamuLabs.CmdPipe.Ok("ringing", Ringer.Ringing)
                 : q[0] != "stop" ? null : !Ringer.Ringing ? NamuLabs.CmdPipe.Fail("not-ringing", I18n.T("울리는 알람이 없습니다")) : StopRing(), Kit.Log);
             Kit.RunGui(() => new MainForm());
+            Alarms.Stop();
             NamuLabs.CmdPipe.Stop();
             return 0;
         }
@@ -74,8 +74,6 @@ namespace AlarmNow
             Kit.Log($"--lab-powerwrite {s} AC {ac} DC {dc} → " + (e == 0 ? "OK" : "Win32 " + e));
             return e == 0 ? 0 : 1;
         }
-
-        static DateTime Stamp() { try { var f = Path.Combine(Kit.DataDir, "alarms.json"); return File.Exists(f) ? File.GetLastWriteTimeUtc(f) : default; } catch { return default; } }
 
         static Dictionary<string, object> StopRing()
         {
@@ -134,15 +132,19 @@ namespace AlarmNow
                         if (p.Length != 2 || !int.TryParse(p[0], out int h) || !int.TryParse(p[1], out int m) || h < 0 || h > 23 || m < 0 || m > 59) { Cli.Err(I18n.T("시각 형식: HH:MM")); return 2; }
                         int days = 0; int di = argv.ToList().IndexOf("--days");
                         if (di >= 0 && di + 1 < argv.Length) foreach (char c in argv[di + 1]) if (c >= '1' && c <= '7') days |= 1 << (c - '1');
-                        var al = new Alarm { Hour = h, Minute = m, Days = days, Label = string.Join(" ", a.Skip(1).Where(x => !x.StartsWith("--") && x != (di >= 0 && di + 1 < argv.Length ? argv[di + 1] : null))) };
-                        Alarms.All.Add(al); Alarms.Save();
+                        string on = Cli.Opt(a, "--date"), ch = Cli.Opt(a, "--chain"); Cli.Opt(a, "--days"); string date = "";
+                        if (on != null) { if (Alarm.ParseDay(on) is string dd) date = dd; else { Cli.Err(I18n.T("날짜를 읽지 못했습니다. 예: 1/15 또는 2027-01-15")); return 2; } if (days != 0) { Cli.Err(I18n.T("날짜와 요일은 함께 쓸 수 없습니다")); return 2; } }
+                        int chain = 0; if (ch != null && (!int.TryParse(ch, out chain) || chain < 0 || chain > 60)) { Cli.Err(I18n.T("--chain 은 0 부터 60 까지의 분입니다")); return 2; }
+                        var al = new Alarm { Hour = h, Minute = m, Days = days, Date = date, Chain = chain, Label = string.Join(" ", a.Skip(1).Where(x => !x.StartsWith("--"))) };
+                        if (al.NextUtc(Clock.UtcNow) == null) return Fail("past", "이미 지난 시각입니다");
+                        Alarms.Edit(() => { Alarms.All.Add(al); Alarms.Save(); return 0; }); if (Alarms.SaveFailed) return Fail("failed", "알람을 저장하지 못했습니다. 디스크 공간을 확인하세요.");
                         if (Cli.Json) { Cli.JsonOut(MiniJson.O("ok", true, "id", al.Id, "at", al.Next(DateTime.Now)?.ToString("yyyy-MM-ddTHH:mm:sszzz"))); return 0; }
                         Cli.Out(I18n.F("추가함: {0} {1} ({2})", al.TimeText, al.Label, al.DaysText) + "  id=" + al.Id);
                         return 0;
                     case "in":
                         if (a.Count == 0 || !int.TryParse(a[0], out int mins) || mins < 1 || mins > 24 * 60) { Cli.Err(I18n.T("분을 주세요: wakemesh in 10 [이름]")); return 2; }
                         var ti = Alarms.In(mins * 60, a.Count > 1 ? string.Join(" ", a.Skip(1)) : I18n.F("타이머 {0}분", mins));
-                        Alarms.All.Add(ti); Alarms.Save();
+                        Alarms.Edit(() => { Alarms.All.Add(ti); Alarms.Save(); return 0; }); if (Alarms.SaveFailed) return Fail("failed", "알람을 저장하지 못했습니다. 디스크 공간을 확인하세요.");
                         if (Cli.Json) { Cli.JsonOut(MiniJson.O("ok", true, "id", ti.Id, "at", ti.At.Value.ToString("yyyy-MM-ddTHH:mm:sszzz"))); return 0; }
                         Cli.Out(I18n.F("{0} 에 울립니다: {1}", ti.At.Value.ToString("HH:mm:ss"), ti.Label) + "  id=" + ti.Id);
                         return 0;
@@ -160,10 +162,27 @@ namespace AlarmNow
                         return 0;
                     case "remove":
                         if (a.Count == 0) { Cli.Err("wakemesh remove <id>"); return 2; }
-                        int r = Alarms.All.RemoveAll(x => x.Id == a[0]); Alarms.Save();
+                        int r = Alarms.Edit(() => { var x = Alarms.All.FirstOrDefault(y => y.Id == a[0]); if (x != null) { Alarms.Remove(x); Alarms.Save(); } return x == null ? 0 : 1; });
                         if (Cli.Json) { if (r == 0) return Fail("not-found", "그 id 의 알람이 없습니다"); Cli.JsonOut(MiniJson.O("ok", true)); return 0; }
                         Cli.Out(r > 0 ? I18n.T("지웠습니다") : I18n.T("그 id 의 알람이 없습니다"));
                         return r > 0 ? 0 : 1;
+                    case "off":
+                    {
+                        string sub = a.Count > 0 ? a[0].ToLowerInvariant() : "list"; if (sub == "remove") a.RemoveAt(0);
+                        if (sub != "list")
+                        {
+                            string d1 = a.Count > 0 ? Alarm.ParseDay(a[0]) : null, d2 = a.Count > 1 ? Alarm.ParseDay(a[1]) : d1; if (d1 == null || d2 == null) { Cli.Err(I18n.T("날짜를 읽지 못했습니다. 예: 1/15 또는 2027-01-15")); return 2; }
+                            if (sub == "remove") DaysOff.Remove(DaysOff.Day(d1).Value, DaysOff.Day(d2).Value); else DaysOff.Add(DaysOff.Day(d1).Value, DaysOff.Day(d2).Value);
+                        }
+                        if (Cli.Json) { Cli.JsonOut(MiniJson.O("ok", true, "list", DaysOff.List.Select(x => (object)MiniJson.O("from", x.a.ToString("yyyy-MM-dd"), "to", x.b.ToString("yyyy-MM-dd"))).ToList())); return 0; }
+                        foreach (var (d1, d2) in DaysOff.List) Cli.Out(d1.ToString("yyyy-MM-dd") + (d1 == d2 ? "" : " ~ " + d2.ToString("yyyy-MM-dd"))); if (DaysOff.List.Count == 0) Cli.Out(I18n.T("정해 둔 쉬는 날이 없습니다")); return 0;
+                    }
+                    case "log":
+                    {
+                        var hl = History.All; hl.Reverse(); hl = hl.Take(50).ToList();
+                        if (Cli.Json) { Cli.JsonOut(MiniJson.O("ok", true, "list", hl.Select(x => (object)MiniJson.O("at", x.At.ToString("o"), "what", x.What, "time", x.Time, "label", x.Label, "by", x.By, "seconds", (double)x.Seconds)).ToList())); return 0; }
+                        foreach (var x in hl) Cli.Out(Clock.Local(x.At).ToString("MM-dd HH:mm") + "  " + I18n.T(History.Name(x.What)) + "  " + x.Time + " " + x.Label + (x.By.Length > 0 ? "  (" + x.By + ")" : "")); if (hl.Count == 0) Cli.Out(I18n.T("아직 기록이 없습니다")); return 0;
+                    }
                     case "devices":
                         if (Cli.Json) { Cli.JsonOut(MiniJson.O("ok", true, "count", (double)Link.Devices.Count, "names", Link.Devices.Select(d => (object)d.Name).ToList())); return 0; }
                         foreach (var d in Link.Devices) Cli.Out($"{d.Id}  {(string.IsNullOrEmpty(d.Name) ? I18n.T("(연결 기다리는 중)") : d.Name)}  {(d.LastSeen == default ? "" : d.LastSeen.ToString("MM-dd HH:mm"))}");
@@ -197,6 +216,9 @@ namespace AlarmNow
             Cli.Out("  list                      " + I18n.T("알람 목록"));
             Cli.Out("  next                      " + I18n.T("다음 알람"));
             Cli.Out("  add HH:MM [" + I18n.T("이름") + "] [--days 12345]   " + I18n.T("알람 추가 (요일 1=월 … 7=일, 없으면 한 번)"));
+            Cli.Out("      [--date 1/15] [--chain 5]   " + I18n.T("정한 날짜에 한 번 · 5분 동안 안 끄면 모든 기기에서 크게"));
+            Cli.Out("  off [1/15 [1/17]] | off remove 1/15 [1/17]   " + I18n.T("쉬는 날: 그동안 반복 알람을 울리지 않음"));
+            Cli.Out("  log                       " + I18n.T("울림 기록 · 놓친 알람"));
             Cli.Out("  in <" + I18n.T("분") + "> [" + I18n.T("이름") + "]          " + I18n.T("빠른 알람 (지금부터 N분 뒤 한 번)"));
             Cli.Out("  skip [id] / unskip [id]   " + I18n.T("다음 한 번 건너뛰기 · 되돌리기 (id 없으면 가장 가까운 알람)"));
             Cli.Out("  remove <id>               " + I18n.T("알람 지우기"));

@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.8.0 (2027-01-02) — 함께 지킴 · Stand-in
+- **함께 지킴**: PC 가 꺼져 있거나 자거나 인터넷이 끊겨도 폰이 대신 울립니다. PC 가 앞으로 7일 동안의 알람을 폰에 맡겨 두고, 제때 울리지 않으면 45초 뒤 폰이 울립니다. 거꾸로 폰의 배터리가 다 됐을 때 PC 가 대신 울리게도 할 수 있습니다. 기기 탭에서 기기마다 켭니다 (기본 꺼짐, 폰 앱도 1.8.0 이상)
+- **놓친 알람은 꼭 알림**: PC 나 폰이 꺼져 있던 동안 지나간 알람, 울렸지만 아무도 끄지 않은 알람을 말없이 넘기지 않고 알려 줍니다
+- **늦잠 사슬**: 정한 시간 동안 아무도 끄지 않으면 연결된 모든 기기에서 가장 크게 울립니다
+- **울림 기록**: 언제 울렸고 얼마 만에 어디서 껐는지 봅니다. 그 기기에만 남습니다
+- **날짜를 정한 알람** · **쉬는 날**(정한 기간에는 반복 알람이 쉼) · **알람마다 다른 소리** (PC)
+- 명령줄: `wakemesh add 09:30 치과 --date 1/15 --chain 5` · `off 1/15 1/17` · `log`
+- **Android**: 앱 안에서 업데이트 (확인 값과 서명이 맞을 때만 설치) · 실험실에 '불을 켜야 꺼지기' · 영어로 쓸 때 한국어로 나오던 단추와 안내를 고침
+
+**고친 것 — 알람을 놓칠 수 있던 경우**
+- 서머타임으로 시계가 한 시간 뛰거나 시간대를 바꿨을 때 울리지 않거나 엉뚱한 시각에 울리던 것 (PC)
+- 다시 켜진 폰의 잠금을 아직 풀지 않았으면 폰 알람이 울리지 않던 것 (Android)
+- PC 와 폰의 시계가 2분 넘게 어긋나면 폰이 PC 알람을 말없이 버리던 것
+- 알람 두 개가 겹치면 먼저 것이 말없이 사라지던 것, 이름이 같은 알람 둘을 다시 알림하면 하나가 지워지던 것
+- 인터넷이 잠깐 끊기면 폰에 알리지 못하던 것 (이제 갈 때까지 다시 보냄)
+- 글을 쓰던 중에 뜬 알람 창이 스페이스 · 엔터에 바로 꺼지던 것
+- 소리 파일이나 재생 장치가 없으면 한 번만 울리고 조용해지던 것
+- 저장하는 도중에 PC 가 꺼지면 알람 · 기기 목록을 잃을 수 있던 것
+
+**안전**: 웹 페이지의 링크 하나로 폰이 다른 PC 와 이어질 수 있었습니다. 이제 연결하기 전에 늘 물어봅니다. 업데이트는 SHA-256 확인 값이 맞을 때만 설치합니다
+
+---
+- **Stand-in**: your phone rings even if the PC is off, asleep or offline. The PC hands the alarms of the next 7 days to the phone, which rings 45 seconds later if the PC didn't. The PC can also stand in for a phone with an empty battery. Turn it on per device under Devices (off by default, needs the phone app 1.8.0 or later)
+- **Missed alarms are always reported**: alarms that passed while the PC or phone was off, and alarms that rang without anybody turning them off
+- **Oversleep chain**: if nobody turns an alarm off in time, every linked device rings at full volume
+- **Ring history**: when alarms rang, how long it took and where they were turned off. Stays on that device
+- **Alarms on a date**, **days off** (repeating alarms pause) and **a sound per alarm** (PC)
+- Command line: `wakemesh add 09:30 Dentist --date 1/15 --chain 5`, `off 1/15 1/17`, `log`
+- **Android**: updates inside the app (installed only if checksum and signature match), a Labs switch that needs the light on to turn an alarm off, and English texts for buttons that were still Korean
+
+**Fixed: ways an alarm could be missed**
+- No ring, or a ring at the wrong time, when daylight saving moved the clock or the time zone changed (PC)
+- Phone alarms did not ring after a restart until the phone was unlocked (Android)
+- The phone silently dropped PC alarms if the two clocks differed by more than 2 minutes
+- With two alarms at once the first vanished; snoozing two alarms with the same name deleted one
+- A short network failure kept the alarm from reaching the phone (it is now sent until it arrives)
+- An alarm window that appeared while typing was closed at once by space or enter
+- Without a playable sound file or output device it made one sound and went silent
+- The alarm and device lists could be lost if the PC went off while saving
+
+**Safety**: a single link on a web page could link your phone to another PC. The phone now always asks first. Updates are installed only if the SHA-256 value matches
+
 ## 1.7.1 (2026-12-25) — 창 크기와 업데이트 고침 · Window size and update fixes
 - 창이 최대화 · 최소화에서 돌아올 때마다 길어져 알람 목록 아래쪽이 화면 밖으로 나가던 문제를 고쳤습니다 (PC)
 - 앱 안에서 업데이트하면 지금 쓰는 WakeMesh 가 그 자리에서 바뀝니다. 모든 사용자용으로 폴더를 직접 골라 설치했을 때 사용자 폴더에 하나 더 깔리고 쓰던 것은 옛 버전으로 남던 문제를 고쳤습니다 (PC)

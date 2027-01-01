@@ -14,7 +14,7 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
-    <Version>1.7.1</Version>
+    <Version>1.8.0</Version>
     <Product>WakeMesh</Product>
     <Company>NAMU.LABS</Company>
     <AssemblyTitle>WakeMesh</AssemblyTitle>
@@ -38,7 +38,7 @@
     <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Remove="docs\**;bin\**;obj\**;android\**" />
+    <Compile Remove="docs\**;bin\**;obj\**;android\**;tests\**" />
     <None Remove="android\**" />
     <EmbeddedResource Include="src\i18n_en.tsv" LogicalName="i18n_en.tsv" />
     <EmbeddedResource Include="src\Kit\kit.i18n_en.tsv" LogicalName="kit.i18n_en.tsv" />

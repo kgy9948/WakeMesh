@@ -25,10 +25,10 @@ class AlarmWatch : NotificationListenerService() {
         val text = e.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         val id = "ph" + System.currentTimeMillis().toString(36)
         tracked[sbn.key] = id
-        val label = listOf(title, text).filter { it.isNotBlank() }.joinToString(" · ").take(60).ifBlank { "알람" }
+        val label = listOf(title, text).filter { it.isNotBlank() }.joinToString(" · ").take(60).ifBlank { tr("알람", "Alarm") }
         val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(java.util.Date())
         Relay.send(JSONObject().put("t", "ring").put("id", id).put("label", label).put("time", time).put("dev", Relay.deviceName))
-        Store.saveLast("$time $label (이 폰)")
+        Store.saveLast("$time $label " + tr("(이 폰)", "(this phone)"))
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {

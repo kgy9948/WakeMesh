@@ -28,7 +28,7 @@ object Labs {
     private const val NOTE_WC = 11
     const val ASK_MS = 3 * 60_000L; const val GRACE_MS = 90_000L
 
-    private fun p(ctx: Context) = ctx.getSharedPreferences("alarmnow", Context.MODE_PRIVATE)
+    private fun p(ctx: Context) = Vault.settings(ctx)
     private fun am(ctx: Context) = ctx.getSystemService(AudioManager::class.java)
     private fun nm(ctx: Context) = ctx.getSystemService(NotificationManager::class.java)
 
@@ -146,7 +146,7 @@ object Labs {
         restoreVolume(ctx, userWins = false)
         restoreDnd(ctx, userWins = false)
         cancelWakeCheck(ctx)
-        listOf("lab.shake", "lab.flash", "lab.bright", VOL, DND, WAKE).forEach { Store.saveLab(it, false) }
+        listOf("lab.shake", "lab.flash", "lab.bright", "lab.light", VOL, DND, WAKE).forEach { Store.saveLab(it, false) }
     }
 }
 

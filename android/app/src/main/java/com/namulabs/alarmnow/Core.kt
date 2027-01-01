@@ -29,11 +29,16 @@ import javax.crypto.spec.SecretKeySpec
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
-        Store.init(this)
-        PhoneAlarms.init(this)
-        Ringer.channels(this)
-        PhoneAlarms.schedule(this)
+        load(this)
         runCatching { Labs.recover(this) }
+    }
+    companion object {
+        /** 켜졌을 때, 그리고 잠금을 처음 풀었을 때 (그때부터 연결 정보를 읽을 수 있음) */
+        fun load(ctx: Context) {
+            Store.init(ctx); History.init(ctx); PhoneAlarms.init(ctx); Guardian.init(ctx)
+            Ringer.channels(ctx); History.channel(ctx); if (Vault.unlocked(ctx)) UpdateCheck.init(ctx)      // 잠금을 풀기 전에는 보통 저장소를 읽을 수 없음 (읽으면 앱이 꺼짐)
+            PhoneAlarms.schedule(ctx); Guardian.schedule(ctx)
+        }
     }
 }
 
@@ -56,7 +61,7 @@ object Crypto {
         if (!MessageDigest.isEqual(tag(key, body), all.copyOfRange(all.size - 32, all.size))) return null
         val c = Cipher.getInstance("AES/CBC/PKCS5Padding")
         c.init(Cipher.DECRYPT_MODE, SecretKeySpec(derive(key, "enc"), "AES"), IvParameterSpec(body, 0, 16))
-        return runCatching { JSONObject(String(c.doFinal(body, 16, body.size - 16), Charsets.UTF_8)) }.getOrNull()
+        return runCatching { Safe.json(String(c.doFinal(body, 16, body.size - 16), Charsets.UTF_8)) }.getOrNull()
     }
 
     fun seal(json: JSONObject, key: ByteArray): String {
@@ -106,6 +111,8 @@ object Store {
     var labVol by mutableStateOf(false)
     var labDnd by mutableStateOf(false)
     var labWake by mutableStateOf(false)
+    var labLight by mutableStateOf(false)
+    private lateinit var app: Context
 
     val paired get() = down.isNotEmpty() && key != null
     val key: ByteArray? get() = p.getString("key", null)?.let { runCatching { Crypto.b64(it) }.getOrNull() }
@@ -115,7 +122,7 @@ object Store {
     val pairedAt get() = p.getLong("pairedAt", 0)
 
     fun init(ctx: Context) {
-        p = ctx.getSharedPreferences("alarmnow", Context.MODE_PRIVATE)
+        app = ctx.applicationContext ?: ctx; p = Vault.settings(ctx); runCatching { Vault.mirror(ctx) }
         server = p.getString("server", "") ?: ""; down = p.getString("down", "") ?: ""; up = p.getString("up", "") ?: ""
         pcName = p.getString("pc", "") ?: ""; theme = p.getString("theme", "system") ?: "system"
         vibrate = p.getBoolean("vibrate", true); last = p.getString("last", "") ?: ""
@@ -123,20 +130,21 @@ object Store {
         sound = p.getString("sound", "") ?: ""; fade = p.getInt("fade", 0); snooze = p.getInt("snoozeMin", 5); ringMax = p.getInt("ringMax", 10)
         pcNextAt = p.getLong("pcNextAt", 0); pcNextLabel = p.getString("pcNextLabel", "") ?: ""; pcNextTime = p.getString("pcNextTime", "") ?: ""
         labShake = p.getBoolean("lab.shake", false); labFlash = p.getBoolean("lab.flash", false); labBright = p.getBoolean("lab.bright", false)
-        labVol = p.getBoolean(Labs.VOL, false); labDnd = p.getBoolean(Labs.DND, false); labWake = p.getBoolean(Labs.WAKE, false)
+        labVol = p.getBoolean(Labs.VOL, false); labDnd = p.getBoolean(Labs.DND, false); labWake = p.getBoolean(Labs.WAKE, false); labLight = p.getBoolean("lab.light", false)
     }
+    private fun SharedPreferences.Editor.keep() { apply(); runCatching { Vault.mirror(app) } }
 
-    fun saveSound(v: String) { sound = v; p.edit().putString("sound", v).apply() }
-    fun saveFade(v: Int) { fade = v; p.edit().putInt("fade", v).apply() }
-    fun saveSnooze(v: Int) { snooze = v; p.edit().putInt("snoozeMin", v).apply() }
+    fun saveSound(v: String) { sound = v; p.edit().putString("sound", v).keep() }
+    fun saveFade(v: Int) { fade = v; p.edit().putInt("fade", v).keep() }
+    fun saveSnooze(v: Int) { snooze = v; p.edit().putInt("snoozeMin", v).keep() }
     fun savePcNext(at: Long, label: String, time: String) {
         pcNextAt = at; pcNextLabel = label; pcNextTime = time
         p.edit().putLong("pcNextAt", at).putString("pcNextLabel", label).putString("pcNextTime", time).apply()
     }
     fun saveLab(key: String, v: Boolean) {
-        when (key) { "lab.shake" -> labShake = v; "lab.flash" -> labFlash = v; "lab.bright" -> labBright = v
+        when (key) { "lab.shake" -> labShake = v; "lab.flash" -> labFlash = v; "lab.bright" -> labBright = v; "lab.light" -> labLight = v
             Labs.VOL -> labVol = v; Labs.DND -> labDnd = v; Labs.WAKE -> labWake = v }
-        p.edit().putBoolean(key, v).apply()
+        p.edit().putBoolean(key, v).keep()
     }
 
     /** 처음 설정 마법사를 보여 줄지 (화면 상태) */
@@ -152,25 +160,30 @@ object Store {
     /** 마법사를 열었음 (중간에 닫아도 본 것으로) */
     fun setupSeen() { p.edit().putBoolean("setup.done", true).apply() }
 
-    fun saveTheme(t: String) { theme = t; p.edit().putString("theme", t).apply() }
-    fun saveVibrate(v: Boolean) { vibrate = v; p.edit().putBoolean("vibrate", v).apply() }
-    fun saveRingHere(v: Boolean) { ringHere = v; p.edit().putBoolean("ringHere", v).apply() }
+    fun saveTheme(t: String) { theme = t; p.edit().putString("theme", t).keep() }
+    fun saveVibrate(v: Boolean) { vibrate = v; p.edit().putBoolean("vibrate", v).keep() }
+    fun saveRingHere(v: Boolean) { ringHere = v; p.edit().putBoolean("ringHere", v).keep() }
     fun saveShare(v: Boolean) { share = v; p.edit().putBoolean("share", v).apply() }
     fun saveLast(s: String) { last = s; p.edit().putString("last", s).apply() }
 
+    fun s(id: Int, vararg a: Any?): String = app.getString(id, *a)
+    /** 코드가 이어 줄 PC 이름과 중계 서버 (읽을 수 없는 코드면 null): 연결하기 전에 물어볼 때 보여 줌 */
+    fun peek(code: String): Pair<String, String>? { val u = runCatching { Uri.parse(code.trim()) }.getOrNull() ?: return null; if (u.scheme != "alarmnow" || u.host != "pair") return null
+        return Safe.clean(u.getQueryParameter("n") ?: "PC").take(60) to (runCatching { Uri.parse(u.getQueryParameter("s") ?: "").host }.getOrNull() ?: "?") }
+
     /** 페어링 코드: alarmnow://pair?v=1&s=<서버>&k=<키>&d=<PC→폰 토픽>&u=<폰→PC 토픽>&i=<자리 id>&n=<PC 이름> */
     fun pair(code: String): String? {
-        val u = runCatching { Uri.parse(code.trim()) }.getOrNull() ?: return "코드를 읽지 못했습니다"
-        if (u.scheme != "alarmnow" || u.host != "pair") return "WakeMesh 연결 코드가 아닙니다"
-        val s = u.getQueryParameter("s") ?: return "서버 주소가 없습니다"
-        val k = u.getQueryParameter("k") ?: return "키가 없습니다"
-        val d = u.getQueryParameter("d") ?: return "토픽이 없습니다"
-        val up = u.getQueryParameter("u") ?: return "토픽이 없습니다"
-        if (runCatching { Crypto.b64(k) }.getOrNull()?.size != 32) return "키 형식이 맞지 않습니다"
-        if (!s.startsWith("https://") && !s.startsWith("http://")) return "서버 주소 형식이 맞지 않습니다"
-        val name = u.getQueryParameter("n") ?: "PC"
+        val u = runCatching { Uri.parse(code.trim()) }.getOrNull() ?: return tr("코드를 읽지 못했습니다", "Could not read the code")
+        if (u.scheme != "alarmnow" || u.host != "pair") return tr("WakeMesh 연결 코드가 아닙니다", "This is not a WakeMesh link code")
+        val s = u.getQueryParameter("s") ?: return tr("연결 코드가 온전하지 않습니다", "The link code is incomplete")
+        val k = u.getQueryParameter("k") ?: return tr("연결 코드가 온전하지 않습니다", "The link code is incomplete")
+        val d = u.getQueryParameter("d") ?: return tr("연결 코드가 온전하지 않습니다", "The link code is incomplete")
+        val up = u.getQueryParameter("u") ?: return tr("연결 코드가 온전하지 않습니다", "The link code is incomplete")
+        if (runCatching { Crypto.b64(k) }.getOrNull()?.size != 32) return tr("연결 코드가 온전하지 않습니다", "The link code is incomplete")
+        if (!Safe.serverOk(s, http = BuildConfig.TEST_BASE.isNotEmpty()) || !Safe.topicOk(d) || !Safe.topicOk(up)) return tr("연결 코드의 주소가 올바르지 않습니다", "The address in the link code is not valid")
+        val name = Safe.clean(u.getQueryParameter("n") ?: "PC").take(60)
         p.edit().putString("server", s.trimEnd('/')).putString("down", d).putString("up", up).putString("key", k).putString("pc", name)
-            .putLong("pairedAt", System.currentTimeMillis() / 1000).remove("lastId").apply()
+            .putLong("pairedAt", System.currentTimeMillis() / 1000).remove("lastId").commit()
         server = s.trimEnd('/'); down = d; this.up = up; pcName = name
         return null
     }
@@ -187,14 +200,20 @@ object Relay {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val deviceName: String get() = (Build.MANUFACTURER.replaceFirstChar { it.uppercase() } + " " + Build.MODEL).trim()
 
-    fun send(msg: JSONObject) {
+    /** sure = 갈 때까지 다시 보냄 (2초 · 4 · 8 … 2분까지): 울림 · 끔이 잠깐의 끊김으로 사라지지 않게 */
+    fun send(msg: JSONObject, sure: Boolean = true) {
         val key = Store.key ?: return
         val url = "${Store.server}/${Store.up}"
         if (Store.up.isEmpty()) return
         msg.put("ts", System.currentTimeMillis() / 1000)
         val body = Crypto.seal(msg, key)
         scope.launch {
-            runCatching { http.newCall(Request.Builder().url(url).post(body.toRequestBody("text/plain".toMediaType())).build()).execute().close() }
+            val until = android.os.SystemClock.elapsedRealtime() + 120_000; var wait = 2000L
+            while (true) {
+                val ok = runCatching { http.newCall(Request.Builder().url(url).post(body.toRequestBody("text/plain".toMediaType())).build()).execute().use { it.isSuccessful } }.getOrDefault(false)
+                if (ok || !sure || android.os.SystemClock.elapsedRealtime() > until) return@launch
+                kotlinx.coroutines.delay(wait); wait = (wait * 2).coerceAtMost(20_000)
+            }
         }
     }
 }
