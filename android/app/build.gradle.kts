@@ -13,8 +13,8 @@ android {
         applicationId = "com.namulabs.alarmnow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.8.0"
+        versionCode = 11
+        versionName = "1.8.1"
         // 시험할 때만: 업데이트를 물어볼 가짜 사이트 (gradlew … -PtestBase=http://127.0.0.1:8123)
         val test = (findProperty("testBase") as String?) ?: ""
         buildConfigField("String", "TEST_BASE", "\"$test\"")
